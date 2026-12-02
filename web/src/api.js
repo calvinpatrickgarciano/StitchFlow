@@ -134,3 +134,47 @@ export function forgotPassword(values) {
 export function resetPassword(values) {
   return writeJson("/api/auth/reset-password", "POST", values);
 }
+
+
+// Increment 3, checkpoint 1: Real alteration requests and garment photos.
+export async function submitAlterationRequest(values, images) {
+  const csrf = await getCsrf();
+  const form = new FormData();
+  form.append("clothingType", values.clothingType);
+  form.append("instructions", values.instructions);
+  images.forEach((file) => form.append("images", file));
+
+  const response = await fetch(`${API_URL}/api/customer/requests`, {
+    method: "POST",
+    credentials: "include",
+    headers: { [csrf.headerName]: csrf.token },
+    body: form,
+  });
+  return readResponse(response);
+}
+
+export async function listAlterationRequests(role) {
+  const prefix = role === "CUSTOMER" ? "customer"
+    : role === "TAILOR" ? "tailor" : role === "ADMIN" ? "admin" : null;
+  if (!prefix) throw new Error("Invalid account role.");
+  const response = await fetch(`${API_URL}/api/${prefix}/requests`, {
+    credentials: "include",
+  });
+  return readResponse(response);
+}
+
+
+// Increment 3: quotations and customer approval.
+export function createAlterationQuote(role, requestId, values) {
+  const prefix = role === "ADMIN" ? "admin" : role === "TAILOR" ? "tailor" : null;
+  if (!prefix) {
+    throw new Error("Only authorized staff can issue quotations.");
+  }
+  return writeJson(`/api/${prefix}/requests/${requestId}/quote`, "POST", values);
+}
+
+export function decideAlterationQuote(requestId, decision) {
+  return writeJson(`/api/customer/requests/${requestId}/quote-decision`, "POST", {
+    decision,
+  });
+}

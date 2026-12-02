@@ -19,6 +19,10 @@ import {
   changePassword,
   forgotPassword,
   resetPassword,
+  submitAlterationRequest,
+  listAlterationRequests,
+  createAlterationQuote,
+  decideAlterationQuote,
 } from "./api";
 
 const dashboardPath = (role) => {
@@ -47,6 +51,10 @@ function Icon({ name, size = 20 }) {
   };
 
   switch (name) {
+    case "shirt":
+      return <svg {...common}><path d="m7 3 5 2 5-2 5 5-3 4-2-2v11H7V10l-2 2-3-4 5-5Z"/></svg>;
+    case "clipboard":
+      return <svg {...common}><rect x="5" y="4" width="14" height="18" rx="2"/><rect x="9" y="2" width="6" height="4" rx="1"/><path d="M9 11h6m-6 4h6"/></svg>;
     case "scissors":
       return <svg {...common}><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M8.2 8.2 20 20M8.2 15.8 20 4"/></svg>;
     case "home":
@@ -480,11 +488,315 @@ function AccountSettings({ user, onUserChange, onSessionEnd }) {
             <PasswordInput id="current-password" label="Current password" value={passwords.currentPassword} onChange={(e) => setPasswords({ ...passwords, currentPassword: e.target.value })} autoComplete="current-password" />
             <PasswordInput id="new-password" label="New password" value={passwords.newPassword} onChange={(e) => setPasswords({ ...passwords, newPassword: e.target.value })} autoComplete="new-password" placeholder="8 to 72 characters" minLength={8} maxLength={72} />
             <PasswordInput id="confirm-password" label="Confirm new password" value={passwords.confirmPassword} onChange={(e) => setPasswords({ ...passwords, confirmPassword: e.target.value })} autoComplete="new-password" placeholder="Repeat new password" minLength={8} maxLength={72} />
-            <div className="help-text">Your password is securely hashed. You'll need to sign in again after changing it.</div>
+            <div className="help-text">Your password is securely hashed. You&apos;ll need to sign in again after changing it.</div>
             <div className="form-actions"><button className="primary-button" type="submit" disabled={loadingPassword}>{loadingPassword ? "Changing..." : "Change password"}<Icon name="lock" size={17} /></button></div>
           </form>
         </section>
       </div>
+    </div>
+  );
+}
+
+function AlterationRequests({ role }) {
+  const isCustomer = role === "CUSTOMER";
+  const [requests, setRequests] = useState([]);
+  const [clothingType, setClothingType] = useState("");
+  const [instructions, setInstructions] = useState("");
+  const [images, setImages] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+  const [filter, setFilter] = useState("ALL");
+  const [selectedRequestId, setSelectedRequestId] = useState(null);
+  const [quoteAmount, setQuoteAmount] = useState("");
+  const [quoteNotes, setQuoteNotes] = useState("");
+  const [workflowBusyId, setWorkflowBusyId] = useState(null);
+
+  async function refreshRequests() {
+    const items = await listAlterationRequests(role);
+    setRequests(items);
+  }
+
+  useEffect(() => {
+    let active = true;
+    listAlterationRequests(role)
+      .then((items) => { if (active) setRequests(items); })
+      .catch((err) => { if (active) setError(err.message); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [role]);
+
+  async function submit(e) {
+    e.preventDefault();
+    setError("");
+    setSuccess("");
+    if (instructions.trim().length < 10 || instructions.trim().length > 1000) {
+      setError("Please enter 10 to 1000 characters of alteration instructions.");
+      return;
+    }
+    if (images.length < 1 || images.length > 5) {
+      setError("Attach between 1 and 5 garment photos.");
+      return;
+    }
+    if (images.some((file) => !["image/png", "image/jpeg"].includes(file.type) || file.size > 5 * 1024 * 1024)) {
+      setError("Every photo must be JPEG/PNG and no larger than 5 MB.");
+      return;
+    }
+    const formElement = e.currentTarget;
+    setSending(true);
+    try {
+      await submitAlterationRequest({ clothingType, instructions }, images);
+      setClothingType("");
+      setInstructions("");
+      setImages([]);
+      formElement.reset();
+      setSuccess("Alteration request saved. The tailoring shop can now review it.");
+      await refreshRequests();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSending(false);
+    }
+  }
+
+  function toggleDetails(item) {
+    setError("");
+    setSuccess("");
+    if (selectedRequestId === item.id) {
+      setSelectedRequestId(null);
+    } else {
+      setSelectedRequestId(item.id);
+      setQuoteAmount("");
+      setQuoteNotes("");
+    }
+  }
+
+  async function issueQuote(event, requestId) {
+    event.preventDefault();
+    setError("");
+    setSuccess("");
+    const amount = Number(quoteAmount);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setError("Enter a quotation amount greater than ₱0.00.");
+      return;
+    }
+
+    setWorkflowBusyId(requestId);
+    try {
+      await createAlterationQuote(role, requestId, {
+        amount,
+        notes: quoteNotes.trim(),
+      });
+      setSuccess(`Quotation for request #${requestId} was sent to the customer.`);
+      setQuoteAmount("");
+      setQuoteNotes("");
+      await refreshRequests();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setWorkflowBusyId(null);
+    }
+  }
+
+  async function decideQuote(requestId, decision) {
+    const action = decision === "ACCEPTED" ? "accept" : "decline";
+    if (!window.confirm(`Are you sure you want to ${action} this quotation? This decision can only be made once.`)) {
+      return;
+    }
+
+    setError("");
+    setSuccess("");
+    setWorkflowBusyId(requestId);
+    try {
+      const result = await decideAlterationQuote(requestId, decision);
+      if (decision === "ACCEPTED") {
+        setSuccess(`Quotation accepted. Alteration order #${result.order?.id ?? ""} has been created.`);
+      } else {
+        setSuccess("You declined the quotation. No alteration order was created.");
+      }
+      await refreshRequests();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setWorkflowBusyId(null);
+    }
+  }
+
+  const visible = requests.filter((item) => filter === "ALL" || item.status === filter);
+  const money = (value) => new Intl.NumberFormat("en-PH", {
+    style: "currency",
+    currency: "PHP",
+  }).format(Number(value || 0));
+
+  return (
+    <div className="content">
+      <div className="page-heading">
+        <h1>{isCustomer ? "My alteration requests" : "Alteration request queue"}</h1>
+        <p>{isCustomer ? "Send garment photos and instructions, then review quotations and track your requests." : "Open a customer request to review its details and prepare a quotation."}</p>
+      </div>
+      <Notice type="error">{error}</Notice>
+      <Notice>{success}</Notice>
+
+      {isCustomer && (
+        <section className="surface-card request-create">
+          <div className="card-heading"><div className="card-icon"><Icon name="shirt"/></div><div><h2>New alteration request</h2><p>Add clear instructions and 1–5 garment photos.</p></div></div>
+          <form className="stack-form" onSubmit={submit}>
+            <div className="field-group"><label htmlFor="garment-type">Clothing type</label>
+              <input id="garment-type" placeholder="e.g. Jeans, dress, school uniform" maxLength={120} required value={clothingType} onChange={(e) => setClothingType(e.target.value)} /></div>
+            <div className="field-group"><label htmlFor="garment-instructions">Alteration instructions</label>
+              <textarea id="garment-instructions" rows={4} minLength={10} maxLength={1000} required placeholder="Example: Shorten the pants by 2 inches and preserve the original hem." value={instructions} onChange={(e) => setInstructions(e.target.value)} />
+              <span className="help-text">{instructions.trim().length}/1000 characters (minimum 10)</span>
+            </div>
+            <div className="field-group"><label htmlFor="garment-images">Garment photos (JPEG or PNG, up to 5 MB each)</label>
+              <input id="garment-images" type="file" accept="image/png,image/jpeg" multiple required onChange={(e) => setImages(Array.from(e.target.files || []))}/>
+              <span className="help-text">{images.length} photo(s) selected. Select 1–5.</span>
+            </div>
+            <div className="form-actions"><button className="primary-button" type="submit" disabled={sending}>{sending ? "Uploading and saving..." : "Submit request"}<Icon name="arrow" size={17}/></button></div>
+          </form>
+        </section>
+      )}
+
+      <section className="surface-card request-list">
+        <div className="request-list-head">
+          <div><h2>{isCustomer ? "My requests" : "Customer requests"}</h2><p>{loading ? "Loading requests..." : `${visible.length} request(s) shown`}</p></div>
+          <label className="filter-control">Status <select value={filter} onChange={(e) => setFilter(e.target.value)}>
+            {["ALL","SUBMITTED","QUOTED","ACCEPTED","DECLINED","CANCELLED"].map((state) => <option key={state} value={state}>{state.replaceAll("_", " ")}</option>)}
+          </select></label>
+        </div>
+
+        {!loading && visible.length === 0 && <p className="request-empty">No requests match this status yet.</p>}
+
+        <div className="request-cards">
+          {visible.map((item) => {
+            const isSelected = selectedRequestId === item.id;
+            const isBusy = workflowBusyId === item.id;
+            return (
+              <article className={`request-card ${isSelected ? "request-card-selected" : ""}`} key={item.id}>
+                <div className="request-card-top">
+                  <strong>#{item.id} • {item.clothingType}</strong>
+                  <div className="request-card-actions">
+                    <span className="request-status">{item.status.replaceAll("_", " ")}</span>
+                    <button
+                      type="button"
+                      className="request-details-button"
+                      aria-expanded={isSelected}
+                      onClick={() => toggleDetails(item)}
+                    >
+                      {isSelected ? "Hide details" : "View details"}
+                    </button>
+                  </div>
+                </div>
+                {!isCustomer && <p><strong>Customer:</strong> {item.customerName}</p>}
+                <p>{item.instructions}</p>
+                <span className="help-text">Created {new Date(item.createdAt).toLocaleString()}</span>
+                <div className="request-photos">
+                  {item.images.map((img) => (
+                    <a key={img.id} href={img.url} target="_blank" rel="noreferrer">
+                      <img src={img.url} alt={`Garment photo for request ${item.id}`} loading="lazy" />
+                    </a>
+                  ))}
+                </div>
+
+                {isSelected && (
+                  <div className="request-detail-panel">
+                    <div className="request-detail-heading">
+                      <div>
+                        <span className="eyebrow">REQUEST DETAILS</span>
+                        <h3>Request #{item.id}</h3>
+                      </div>
+                      <span className="request-status">{item.status.replaceAll("_", " ")}</span>
+                    </div>
+                    <div className="request-detail-info">
+                      <div><span>Clothing type</span><strong>{item.clothingType}</strong></div>
+                      {!isCustomer && <div><span>Customer</span><strong>{item.customerName}</strong></div>}
+                      <div className="request-instructions"><span>Alteration instructions</span><p>{item.instructions}</p></div>
+                    </div>
+
+                    {!isCustomer && item.status === "SUBMITTED" && !item.quote && (
+                      <form className="quote-form" onSubmit={(event) => issueQuote(event, item.id)}>
+                        <div>
+                          <span className="eyebrow">PREPARE QUOTATION</span>
+                          <h3>Send a price estimate</h3>
+                          <p>Enter the price in Philippine pesos. The customer must accept or decline it.</p>
+                        </div>
+                        <div className="field-group">
+                          <label htmlFor={`quote-amount-${item.id}`}>Quotation amount (PHP)</label>
+                          <input
+                            id={`quote-amount-${item.id}`}
+                            type="number"
+                            min="0.01"
+                            step="0.01"
+                            max="99999999.99"
+                            value={quoteAmount}
+                            onChange={(event) => setQuoteAmount(event.target.value)}
+                            placeholder="e.g. 250.00"
+                            required
+                          />
+                        </div>
+                        <div className="field-group">
+                          <label htmlFor={`quote-notes-${item.id}`}>Notes (optional)</label>
+                          <textarea
+                            id={`quote-notes-${item.id}`}
+                            rows={3}
+                            maxLength={1000}
+                            value={quoteNotes}
+                            onChange={(event) => setQuoteNotes(event.target.value)}
+                            placeholder="Explain what is included in the price or any important details."
+                          />
+                        </div>
+                        <button className="primary-button" type="submit" disabled={isBusy}>
+                          {isBusy ? "Sending quotation..." : "Send quotation"} <Icon name="mail" size={17}/>
+                        </button>
+                      </form>
+                    )}
+
+                    {item.quote && (
+                      <section className="quote-summary">
+                        <div className="quote-summary-top">
+                          <div><span className="eyebrow">ALTERATION QUOTATION</span><h3>{money(item.quote.amount)}</h3></div>
+                          <span className={`quote-decision quote-decision-${item.quote.decision.toLowerCase()}`}>
+                            {item.quote.decision.replaceAll("_", " ")}
+                          </span>
+                        </div>
+                        {item.quote.notes && <p>{item.quote.notes}</p>}
+                        <span className="help-text">Issued {new Date(item.quote.issuedAt).toLocaleString()}</span>
+                        {item.quote.decisionAt && <span className="help-text">Decision recorded {new Date(item.quote.decisionAt).toLocaleString()}</span>}
+
+                        {isCustomer && item.quote.decision === "PENDING" && item.status === "QUOTED" && (
+                          <div className="quote-decision-actions">
+                            <p>Please review the price and notes, then choose whether to proceed.</p>
+                            <div>
+                              <button type="button" className="primary-button" disabled={isBusy} onClick={() => decideQuote(item.id, "ACCEPTED")}>
+                                {isBusy ? "Saving..." : "Accept quotation"} <Icon name="check" size={17}/>
+                              </button>
+                              <button type="button" className="secondary-button" disabled={isBusy} onClick={() => decideQuote(item.id, "DECLINED")}>
+                                Decline
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                        {!isCustomer && item.quote.decision === "PENDING" && (
+                          <p className="quote-waiting">Waiting for the customer to accept or decline this quotation.</p>
+                        )}
+                      </section>
+                    )}
+
+                    {item.order && (
+                      <section className="order-summary">
+                        <span className="eyebrow">ALTERATION ORDER</span>
+                        <h3>Order #{item.order.id}</h3>
+                        <p>Current stage: <strong>{item.order.status.replaceAll("_", " ")}</strong></p>
+                        <span className="help-text">Created {new Date(item.order.createdAt).toLocaleString()}</span>
+                      </section>
+                    )}
+                  </div>
+                )}
+              </article>
+            );
+          })}
+        </div>
+      </section>
     </div>
   );
 }
@@ -527,6 +839,7 @@ function Dashboard({ user, onLogout, onUserChange }) {
         <div className="sidebar-label">WORKSPACE</div>
         <nav className="sidebar-nav" aria-label="Main navigation">
           <button className={`nav-item ${section === "dashboard" ? "nav-active" : ""}`} onClick={() => setSection("dashboard")} type="button"><Icon name="home" size={19} /> Dashboard</button>
+          <button className={`nav-item ${section === "requests" ? "nav-active" : ""}`} onClick={() => setSection("requests")} type="button"><Icon name="clipboard" size={19} /> {user.role === "CUSTOMER" ? "My alterations" : "Alteration requests"}</button>
           <button className={`nav-item ${section === "profile" ? "nav-active" : ""}`} onClick={() => setSection("profile")} type="button"><Icon name="user" size={19} /> My profile</button>
           {user.role === "ADMIN" && <button className={`nav-item ${section === "staff" ? "nav-active" : ""}`} onClick={() => setSection("staff")} type="button"><Icon name="users" size={19} /> Create tailor</button>}
         </nav>
@@ -537,7 +850,7 @@ function Dashboard({ user, onLogout, onUserChange }) {
       </aside>
 
       <div className="main-content">
-        <header className="topbar"><span className="breadcrumb">Workspace <span>/</span> {section === "dashboard" ? "Dashboard" : section === "profile" ? "My profile" : "Create tailor"}</span><div className="topbar-right"><span className="role-tag">{roleNames[user.role]}</span><span className="topbar-avatar">{firstName.charAt(0).toUpperCase()}</span></div></header>
+        <header className="topbar"><span className="breadcrumb">Workspace <span>/</span> {section === "dashboard" ? "Dashboard" : section === "profile" ? "My profile" : section === "requests" ? "Alteration requests" : "Create tailor"}</span><div className="topbar-right"><span className="role-tag">{roleNames[user.role]}</span><span className="topbar-avatar">{firstName.charAt(0).toUpperCase()}</span></div></header>
         <Notice type="error">{error}</Notice>
         {section === "dashboard" && (
           <div className="content">
@@ -546,11 +859,13 @@ function Dashboard({ user, onLogout, onUserChange }) {
             <div className="action-grid">
               <button type="button" className="action-card" onClick={() => setSection("profile")}><span className="action-icon"><Icon name="user" size={24}/></span><strong>Edit your profile</strong><span>Update your name and email address.</span><span className="action-footer">Open settings <Icon name="arrow" size={17}/></span></button>
               <button type="button" className="action-card" onClick={() => setSection("profile")}><span className="action-icon action-icon-pink"><Icon name="lock" size={24}/></span><strong>Account security</strong><span>Change your password securely.</span><span className="action-footer">Manage password <Icon name="arrow" size={17}/></span></button>
+              <button type="button" className="action-card" onClick={() => setSection("requests")}><span className="action-icon action-icon-gold"><Icon name="shirt" size={24}/></span><strong>{user.role === "CUSTOMER" ? "Alteration requests" : "Request queue"}</strong><span>{user.role === "CUSTOMER" ? "Submit garment photos and instructions." : "View customer requests and images."}</span><span className="action-footer">Open requests <Icon name="arrow" size={17}/></span></button>
               {user.role === "ADMIN" && <button type="button" className="action-card" onClick={() => setSection("staff")}><span className="action-icon action-icon-gold"><Icon name="users" size={24}/></span><strong>Tailor accounts</strong><span>Create an account for a staff member.</span><span className="action-footer">Add a tailor <Icon name="arrow" size={17}/></span></button>}
             </div>
             <section className="surface-card access-card"><div className="card-icon"><Icon name="check" size={21}/></div><div><h2>Protected dashboard access</h2><p>{serverMessage || "Checking access with the Spring Boot server..."}</p><span className="security-label">Signed in as {roleNames[user.role]}</span></div></section>
           </div>
         )}
+        {section === "requests" && <AlterationRequests role={user.role} />}
         {section === "profile" && <AccountSettings user={user} onUserChange={onUserChange} onSessionEnd={onLogout} />}
         {section === "staff" && user.role === "ADMIN" && <CreateTailor />}
       </div>
