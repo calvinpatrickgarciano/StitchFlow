@@ -8,9 +8,10 @@ Clothing Alteration Request and Order Tracking System
 StitchFlow is a web-based clothing alteration management
 system for customers, tailors, and shop administrators.
 
-This development increment focuses on user account
-management, secure authentication, and role-based
-dashboards.
+Increment 3 adds real alteration request submission,
+Cloudinary garment-photo storage, staff review, quotations,
+and customer quote approval on top of the authentication
+and role-based dashboards from earlier increments.
 
 ## Technologies Used
 
@@ -26,7 +27,8 @@ dashboards.
 
 ## Implemented Features
 
-### 1. User Account Creation
+### Increment 1 and 2: Accounts and Security
+
 - Customer registration
 - Required-field validation
 - Duplicate email prevention
@@ -34,20 +36,33 @@ dashboards.
 - Automatic CUSTOMER role assignment
 - Administrator-created Tailor accounts
 
-### 2. Login and Logout
+### Login and Logout
 - Email and password authentication
 - Secure server-side sessions
 - Login error handling
 - Logout and session invalidation
 - CSRF protection
 
-### 3. Role-Based Dashboards
+### Role-Based Dashboards
 - Customer Dashboard
 - Tailor Dashboard
 - Administrator Dashboard
 - Role-based navigation
 - Protected frontend routes
 - Backend role authorization
+
+
+### Increment 3: Alteration Requests and Quotations
+- Customers submit alteration requests with clothing type and instructions.
+- Customers upload 1–5 JPEG/PNG garment photos (maximum 5 MB each).
+- The backend verifies image content and stores photos in Cloudinary.
+- Request records and image URLs are saved in Supabase PostgreSQL.
+- Customers view only their own requests; tailors and administrators can review the staff queue.
+- Staff open request details and issue a PHP quotation with optional notes.
+- A request can have only one quotation.
+- Customers can accept or decline a pending quotation exactly once.
+- Accepting a quotation creates one order with the initial status `AWAITING_DROP_OFF`.
+- Declining a quotation creates no order.
 
 ## Project Structure
 
@@ -158,10 +173,22 @@ GET  /api/auth/csrf
 
 ## Protected API Endpoints
 
-GET /api/customer/dashboard
-GET /api/tailor/dashboard
-GET /api/admin/dashboard
+GET  /api/customer/dashboard
+GET  /api/tailor/dashboard
+GET  /api/admin/dashboard
 POST /api/admin/staff
+
+POST /api/customer/requests
+GET  /api/customer/requests
+GET  /api/customer/requests/{id}
+GET  /api/tailor/requests
+GET  /api/tailor/requests/{id}
+GET  /api/admin/requests
+GET  /api/admin/requests/{id}
+
+POST /api/tailor/requests/{id}/quote
+POST /api/admin/requests/{id}/quote
+POST /api/customer/requests/{id}/quote-decision
 
 ## Security
 
@@ -173,11 +200,22 @@ and role-based access.
 Customers cannot register themselves as
 Tailors or Administrators.
 
-## Development Scope
+## Increment 3 Environment Variables
 
-This increment covers User Accounts and
-Authentication only.
+Configure these server-side environment variables before
+starting the backend:
 
-Clothing alteration requests, quotations,
-order tracking, and pickup scheduling will
-be implemented in later development increments.
+- `CLOUDINARY_CLOUD_NAME`
+- `CLOUDINARY_API_KEY`
+- `CLOUDINARY_API_SECRET`
+- `SPRING_PROFILES_ACTIVE=increment3`
+
+Keep provider secrets out of the frontend and Git repository.
+
+## Current Development Scope
+
+Increment 3 currently implements request submission,
+photo storage, staff request review, quotation creation,
+customer approval/decline, and initial order creation.
+Order progress stages, pickup scheduling, and the complete
+notification workflow remain future implementation work.
