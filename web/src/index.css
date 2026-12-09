@@ -249,3 +249,37 @@ h1, h2, h3 { font-family: Manrope, 'Segoe UI', sans-serif; }
   .quote-decision-actions > div { flex-direction: column; }
   .quote-decision-actions button { width: 100%; }
 }
+
+/* Hardening: clear, accessible fallback for routes that do not exist. */
+.not-found-page {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: #f8f4f9;
+}
+.not-found-card {
+  width: min(520px, 100%);
+  background: #fff;
+  border: 1px solid #ece4ef;
+  border-radius: 24px;
+  padding: clamp(30px, 5vw, 52px);
+  text-align: center;
+  box-shadow: 0 25px 70px rgba(55, 35, 73, .08);
+}
+.not-found-card .brand { justify-content: center; }
+.not-found-code {
+  display: block;
+  margin-top: 38px;
+  color: #805f93;
+  font: 800 clamp(52px, 8vw, 80px)/1 Manrope, 'Segoe UI', sans-serif;
+}
+.not-found-card h1 { margin: 16px 0 8px; color: #35263d; }
+.not-found-card p { color: #807388; line-height: 1.7; margin: 0 0 24px; }
+.not-found-link {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 9px;
+  text-decoration: none;
+}

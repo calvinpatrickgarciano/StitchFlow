@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Routes,
   Route,
@@ -23,6 +23,7 @@ import {
   listAlterationRequests,
   createAlterationQuote,
   decideAlterationQuote,
+  SESSION_EXPIRED_EVENT,
 } from "./api";
 
 const dashboardPath = (role) => {
@@ -512,6 +513,8 @@ function AlterationRequests({ role }) {
   const [quoteAmount, setQuoteAmount] = useState("");
   const [quoteNotes, setQuoteNotes] = useState("");
   const [workflowBusyId, setWorkflowBusyId] = useState(null);
+  const requestSubmitLock = useRef(false);
+  const workflowActionLocks = useRef(new Set());
 
   async function refreshRequests() {
     const items = await listAlterationRequests(role);
@@ -529,6 +532,7 @@ function AlterationRequests({ role }) {
 
   async function submit(e) {
     e.preventDefault();
+    if (requestSubmitLock.current) return;
     setError("");
     setSuccess("");
     if (instructions.trim().length < 10 || instructions.trim().length > 1000) {
@@ -544,6 +548,7 @@ function AlterationRequests({ role }) {
       return;
     }
     const formElement = e.currentTarget;
+    requestSubmitLock.current = true;
     setSending(true);
     try {
       await submitAlterationRequest({ clothingType, instructions }, images);
@@ -556,6 +561,7 @@ function AlterationRequests({ role }) {
     } catch (err) {
       setError(err.message);
     } finally {
+      requestSubmitLock.current = false;
       setSending(false);
     }
   }
@@ -574,6 +580,7 @@ function AlterationRequests({ role }) {
 
   async function issueQuote(event, requestId) {
     event.preventDefault();
+    if (workflowActionLocks.current.has(requestId)) return;
     setError("");
     setSuccess("");
     const amount = Number(quoteAmount);
@@ -582,6 +589,7 @@ function AlterationRequests({ role }) {
       return;
     }
 
+    workflowActionLocks.current.add(requestId);
     setWorkflowBusyId(requestId);
     try {
       await createAlterationQuote(role, requestId, {
@@ -595,11 +603,13 @@ function AlterationRequests({ role }) {
     } catch (err) {
       setError(err.message);
     } finally {
+      workflowActionLocks.current.delete(requestId);
       setWorkflowBusyId(null);
     }
   }
 
   async function decideQuote(requestId, decision) {
+    if (workflowActionLocks.current.has(requestId)) return;
     const action = decision === "ACCEPTED" ? "accept" : "decline";
     if (!window.confirm(`Are you sure you want to ${action} this quotation? This decision can only be made once.`)) {
       return;
@@ -607,6 +617,7 @@ function AlterationRequests({ role }) {
 
     setError("");
     setSuccess("");
+    workflowActionLocks.current.add(requestId);
     setWorkflowBusyId(requestId);
     try {
       const result = await decideAlterationQuote(requestId, decision);
@@ -619,6 +630,7 @@ function AlterationRequests({ role }) {
     } catch (err) {
       setError(err.message);
     } finally {
+      workflowActionLocks.current.delete(requestId);
       setWorkflowBusyId(null);
     }
   }
@@ -665,7 +677,7 @@ function AlterationRequests({ role }) {
           </select></label>
         </div>
 
-        {!loading && visible.length === 0 && <p className="request-empty">No requests match this status yet.</p>}
+        {!loading && !error && visible.length === 0 && <p className="request-empty">No requests match this status yet.</p>}
 
         <div className="request-cards">
           {visible.map((item) => {
@@ -873,15 +885,48 @@ function Dashboard({ user, onLogout, onUserChange }) {
   );
 }
 
+function NotFound({ user }) {
+  const destination = user ? dashboardPath(user.role) : "/login";
+  return (
+    <main className="not-found-page">
+      <section className="not-found-card">
+        <Brand />
+        <span className="not-found-code">404</span>
+        <h1>Page not found</h1>
+        <p>The page you requested does not exist, or its address has changed.</p>
+        <Link className="primary-button not-found-link" to={destination}>
+          {user ? "Return to dashboard" : "Go to sign in"}
+          <Icon name="arrow" size={18} />
+        </Link>
+      </section>
+    </main>
+  );
+}
+
 export default function App() {
+  const navigate = useNavigate();
   const [user, setUser] = useState(null);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
+    const handleExpiredSession = () => {
+      setUser(null);
+      navigate("/login", {
+        replace: true,
+        state: { notice: "Your session has expired. Please sign in again." },
+      });
+    };
+    window.addEventListener(SESSION_EXPIRED_EVENT, handleExpiredSession);
+    return () => window.removeEventListener(SESSION_EXPIRED_EVENT, handleExpiredSession);
+  }, [navigate]);
+
+  useEffect(() => {
+    let active = true;
     getCurrentUser()
-      .then(setUser)
-      .catch(() => setUser(null))
-      .finally(() => setReady(true));
+      .then((account) => { if (active) setUser(account); })
+      .catch(() => { if (active) setUser(null); })
+      .finally(() => { if (active) setReady(true); });
+    return () => { active = false; };
   }, []);
 
   if (!ready) return <div className="loading"><Brand /><p>Preparing your workspace...</p></div>;
@@ -896,7 +941,7 @@ export default function App() {
       {["CUSTOMER", "TAILOR", "ADMIN"].map((role) => (
         <Route key={role} path={dashboardPath(role)} element={<Protected user={user} role={role}><Dashboard user={user} onLogout={() => setUser(null)} onUserChange={setUser} /></Protected>} />
       ))}
-      <Route path="*" element={<Navigate to="/" replace />} />
+      <Route path="*" element={<NotFound user={user} />} />
     </Routes>
   );
 }
